@@ -200,3 +200,25 @@ class TestGetBatteryStatus(unittest.TestCase):
 #     battery is seated, and the bolt never covers the number;
 #   - booting without the pack hides the indicator (bus out of the 2S window);
 #   - tab5board.i2c_read(0x44, 0x06, 1) bit6 tracks the charger status.
+
+
+class TestBatteryWidgetGating(unittest.TestCase):
+    """The numeric readout + wide widget is a Tab5 layout decision (SOURCE's
+    720x1280 design). Historical boards must keep the base compact widget
+    (30x20, no numeric label, base glyph placement). The ported LVGL widget
+    tests ride with the GUI-capable runner (item 11 of the stack); until then
+    pin the gate at source level -- same pattern as test_layout_seam's
+    TestNoStalePanelLiterals (run_tests.py runs with CWD=test/)."""
+
+    SRC = "../src/gui/components/battery.py"
+
+    def test_numeric_readout_and_width_gated_on_tab5(self):
+        with open(self.SRC) as f:
+            src = f.read()
+        # the Tab5 branch keeps the numeric readout + wide widget
+        self.assertTrue("set_size(96, 24)" in src)
+        self.assertTrue("self.pct = lv.label(self)" in src)
+        # historical boards keep the base compact widget
+        self.assertTrue("set_size(30, 20)" in src)
+        # the gate is the same _tab5 seam platform.py uses
+        self.assertTrue("platform._tab5" in src)
