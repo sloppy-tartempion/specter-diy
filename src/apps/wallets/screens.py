@@ -27,7 +27,7 @@ class WalletScreen(QRAlert):
         # title would overlap absolute-y labels. Anchor below the title
         # instead (keeps the previous position for a one-line title).
         self.policy = add_label(wallet.policy, style="hint", scr=self)
-        self.policy.align_to(self.title, lv.ALIGN.OUT_BOTTOM_MID, 0, 4)
+        self.policy.align_to(self.title, lv.ALIGN.OUT_BOTTOM_MID, 0, 5)
 
         self.message_style = lv.style_t()
         self.message_style.init()
@@ -41,8 +41,9 @@ class WalletScreen(QRAlert):
             "%s address #%d" % (self.prefix, self.idx), style="hint", scr=self
         )
         # Chain the note below the (now title-anchored) policy so a wrapped
-        # title pushes the whole stack down instead of overlapping it.
-        self.note.align_to(self.policy, lv.ALIGN.OUT_BOTTOM_MID, 0, 5)
+        # title pushes the whole stack down instead of overlapping it. The
+        # gap keeps the base y=80 for a one-line stack (policy.bottom 73 + 7).
+        self.note.align_to(self.policy, lv.ALIGN.OUT_BOTTOM_MID, 0, 7)
         self.qr.align_to(self.note, lv.ALIGN.OUT_BOTTOM_MID, 0, 15)
         self.message.align_to(self.qr, lv.ALIGN.OUT_BOTTOM_MID, 0, 15)
 
@@ -138,7 +139,7 @@ def _build_screen(scr, policy, keys):
     # max length: a wrapped title would overlap an absolute-y policy label.
     # Anchor below the title (keeps the previous position for one line).
     scr.policy = add_label("Policy: " + policy, scr=scr)
-    scr.policy.align_to(scr.title, lv.ALIGN.OUT_BOTTOM_MID, 0, 24)
+    scr.policy.align_to(scr.title, lv.ALIGN.OUT_BOTTOM_MID, 0, 25)
 
     # check if we need slip132 switch
     need_slip132_switch = any(

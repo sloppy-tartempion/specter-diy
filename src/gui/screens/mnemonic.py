@@ -20,9 +20,9 @@ class MnemonicScreen(Screen):
         self.table.set_mnemonic(mnemonic)
         # Anchor below the note when present so a multi-line note can't
         # overlap the table; the gap keeps the previous top position for a
-        # one-line note.
+        # one-line note (note.bottom 73 + 7 == title.bottom 50 + 30).
         if self.note is not None:
-            self.table.align_to(self.note, lv.ALIGN.OUT_BOTTOM_MID, 0, 10)
+            self.table.align_to(self.note, lv.ALIGN.OUT_BOTTOM_MID, 0, 7)
         else:
             self.table.align_to(self.title, lv.ALIGN.OUT_BOTTOM_MID, 0, 30)
 
@@ -37,9 +37,10 @@ class MnemonicPrompt(Prompt):
         self.table.set_mnemonic(mnemonic)
         # A note (e.g. the "this will REPLACE your current wallet key"
         # warning) can be multi-line: anchor the table below it, not at a
-        # fixed offset from the title.
+        # fixed offset from the title. The gap keeps the base title+50
+        # position for a one-line note (73 + 27 == 50 + 50).
         if note is not None:
-            self.table.align_to(self.note, lv.ALIGN.OUT_BOTTOM_MID, 0, 10)
+            self.table.align_to(self.note, lv.ALIGN.OUT_BOTTOM_MID, 0, 27)
         else:
             self.table.align_to(self.title, lv.ALIGN.OUT_BOTTOM_MID, 0, 50)
 

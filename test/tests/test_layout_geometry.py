@@ -246,3 +246,81 @@ class TestWalletScreensLayout(_LayoutTestBase):
         scr = self.show(WalletScreen(FakeWallet(), "main"))
         self.assertTrue(scr.policy.get_y() >= _bottom(scr.title))
         self.assertTrue(scr.note.get_y() >= _bottom(scr.policy))
+
+
+class TestOverlapFixExactPositions(_LayoutTestBase):
+    """Exact-base-position pins for the five overlap fixes (27faf7b): with a
+    single-line title/note, every anchored widget must land on its BASE rule
+    (the a669504 positions), not merely clear the note above it. The ported
+    gaps drifted -1/-3/-17px from base; these tests pin the exact gaps that
+    restore the base layout (MnemonicScreen 7, MnemonicPrompt 27, wallet
+    policy 5, wallet note 7, confirm policy 25)."""
+
+    def test_mnemonic_screen_table_at_base_title_plus_30(self):
+        from gui.screens.mnemonic import MnemonicScreen
+
+        scr = self.show(MnemonicScreen(_mnemonic(), note="keep this safe"))
+        scr.table.update_layout()
+        _pump()
+        # base rule: the table sat at title.bottom + 30 (base ignored the note)
+        self.assertEqual(scr.table.get_y(), _bottom(scr.title) + 30)
+
+    def test_mnemonic_prompt_table_at_base_title_plus_50(self):
+        from gui.screens.mnemonic import MnemonicPrompt
+
+        scr = self.show(
+            MnemonicPrompt(_mnemonic(), note="WARNING: this will REPLACE your key.")
+        )
+        scr.table.update_layout()
+        _pump()
+        self.assertEqual(scr.table.get_y(), _bottom(scr.title) + 50)
+
+    def test_new_mnemonic_screen_control_still_exact(self):
+        from gui.screens.mnemonic import NewMnemonicScreen
+
+        def generator(n):
+            return bip39.mnemonic_from_bytes(b"\x01" * (n * 4 // 3))
+
+        scr = self.show(
+            NewMnemonicScreen(
+                generator, bip39.WORDLIST, lambda m: m, note="line one"
+            )
+        )
+        scr.table.update_layout()
+        _pump()
+        # control: the ported gap 27 was already base-exact
+        self.assertEqual(scr.table.get_y(), _bottom(scr.title) + 50)
+
+    def test_confirm_wallet_policy_at_base_gap(self):
+        from apps.wallets.screens import ConfirmWalletScreen
+
+        keys = [
+            {
+                "canonical": "xpub661MyMwAqR3f" * 2,
+                "slip132": "zpub6vJxejsf" * 3,
+                "mine": True,
+                "is_nums": False,
+                "is_private": False,
+            }
+        ]
+        scr = self.show(ConfirmWalletScreen("Wallet1", "Native Segwit, 1-of-1", keys))
+        # base absolute y=75 == title.bottom(50) + 25
+        self.assertEqual(scr.policy.get_y(), _bottom(scr.title) + 25)
+
+    def test_wallet_screen_policy_and_note_at_base_positions(self):
+        from apps.wallets.screens import WalletScreen
+
+        class FakeWallet:
+            name = "Wallet1"
+            unused_recv = 0
+            policy = "Native Segwit, 1-of-1"
+
+            def get_address(self, idx, network=None, branch_index=0):
+                return ("bc1q" + "a" * 42), 20
+
+        scr = self.show(WalletScreen(FakeWallet(), "main"))
+        # base absolute y=55 == title.bottom(50) + 5
+        self.assertEqual(scr.policy.get_y(), _bottom(scr.title) + 5)
+        # base absolute y=80 == policy.bottom + 7 == title.bottom + 30
+        self.assertEqual(scr.note.get_y(), _bottom(scr.policy) + 7)
+        self.assertEqual(scr.note.get_y(), _bottom(scr.title) + 30)
