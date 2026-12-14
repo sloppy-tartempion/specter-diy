@@ -204,9 +204,12 @@ class TestGetBatteryStatus(unittest.TestCase):
 
 
 class TestBatteryWidget(unittest.TestCase):
-    # The Battery widget must always show the numeric level, including while
-    # charging (where the charge bolt sits on the glyph). LVGL runs for real in
-    # the unix harness, so label text is asserted directly.
+    # The Battery widget must show the numeric level on Tab5 -- including
+    # while charging (where the charge bolt sits on the glyph). LVGL runs for
+    # real in the unix harness, so label text is asserted directly. The
+    # numeric readout is Tab5-gated (item-06 fix): setUp enables the gate for
+    # the ported contract; the historical-board variant (no pct label) is
+    # pinned by test_base_variant_has_no_numeric_readout.
     #
     # Adaptations: the display is initialized by the runner; screens load with
     # lv.screen_load and tear down with obj.delete_async() (this binding has no
@@ -218,6 +221,10 @@ class TestBatteryWidget(unittest.TestCase):
         import gc
 
         gc.collect()
+        import platform
+        self._orig_tab5 = platform._tab5
+        # the numeric-readout contract is a Tab5-gated design: enable the gate
+        platform._tab5 = True
         from gui.common import init_styles
         from gui.components import styles as gstyles
 
@@ -230,6 +237,7 @@ class TestBatteryWidget(unittest.TestCase):
 
         import display
         import lvgl as lv
+        import platform
         from gui.components.battery import Battery
 
         # Mirror gui/core.load_screen: load a replacement before deleting the
@@ -238,7 +246,8 @@ class TestBatteryWidget(unittest.TestCase):
         for scr in self._screens:
             scr.delete_async()
         self._screens = []
-        # restore the shared class-attr defaults
+        # restore the gate + the shared class-attr defaults
+        platform._tab5 = self._orig_tab5
         Battery.VALUE = None
         Battery.CHARGING = None
         gc.collect()
@@ -276,6 +285,18 @@ class TestBatteryWidget(unittest.TestCase):
         self.assertEqual(b.pct.get_text(), "")
         self.assertEqual(b.level.get_text(), "")
         self.assertEqual(b.charge.get_text(), "")
+
+    def test_base_variant_has_no_numeric_readout(self):
+        # historical-board variant: gate off -> base compact widget, no pct
+        # label at all (behavioral complement to the source-level pin in
+        # TestBatteryWidgetGating below)
+        import platform
+        platform._tab5 = False
+        try:
+            b = self._make(85, False)
+            self.assertFalse(hasattr(b, "pct"))
+        finally:
+            platform._tab5 = True
 
 
 class TestBatteryWidgetGating(unittest.TestCase):
