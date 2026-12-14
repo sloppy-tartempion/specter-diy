@@ -263,3 +263,109 @@ class TestQrBcur2PayloadCap(TestCase):
         self.assertFalse(host.process_bcur2(BytesIO(frame)))
         self.assertFalse(host.process_bcur2(BytesIO(frame)))
         self.assertTrue(host.scanning)
+
+
+class TestBcur2HrpSeqLenHelper(TestCase):
+    """Unit tests for the HRP peek helper that applies SOURCE's
+    MAX_BCUR2_SEQ_LEN cap before the vendored decoder's internal
+    range(seq_len) scans."""
+
+    def test_multipart_hrp_parses_seq_len(self):
+        from hosts.qr import bcur2_hrp_seq_len
+        self.assertEqual(bcur2_hrp_seq_len(b"ur:crypto-psbt/1-50000/xyz"), 50000)
+        self.assertEqual(bcur2_hrp_seq_len(b"ur:crypto-psbt/7-12/abc"), 12)
+
+    def test_single_part_and_garbage_return_none(self):
+        from hosts.qr import bcur2_hrp_seq_len
+        # single-part HRPs carry no seq_len (decode_hrp yields 1,1)
+        self.assertIsNone(bcur2_hrp_seq_len(b"ur:bytes/"))
+        self.assertIsNone(bcur2_hrp_seq_len(b"ur:crypto-psbt/"))
+        self.assertIsNone(bcur2_hrp_seq_len(b"not-a-ur-header-0000"))
+        self.assertIsNone(bcur2_hrp_seq_len(b"ur:crypto-psbt/x-y/z"))
+        self.assertIsNone(bcur2_hrp_seq_len(b""))
+
+
+class TestQrBcur2SeqLenCap(TestCase):
+    """process_bcur2 must reject a forged oversized seq_len claim BEFORE the
+    vendored decoder's range(seq_len) scans inside read_part
+    (part_sets_is_complete / progress): the f469-disco microur predates
+    SOURCE's decoder-side URDecoder(max_seq_len=...) kwarg, so the cap is
+    applied at the qr.py boundary via an HRP peek. Pre-fix behavior: the
+    frame is accepted and the decoder latches the forged seq_len."""
+
+    DIR = "testdir/qr_bcur2_seqlen"
+
+    def setUp(self):
+        self.host = _new_host(self.DIR)
+
+    def tearDown(self):
+        _cleanup(self.DIR)
+
+    def _forged_frame(self, seq_len, payload_len=100):
+        # real-shaped bcur2 frame: the HRP carries the forged seq_len and
+        # the CBOR header is consistent with it (the decoder cross-asserts
+        # HRP vs header) -- only the cap matters. Same crafting pattern as
+        # TestQrBcur2PayloadCap.
+        from microur.util import bytewords
+        from microur.util.ur import write_header
+
+        header = BytesIO()
+        n = write_header(1, seq_len, 100, 0, payload_len, header)
+        frame = BytesIO()
+        frame.write(("ur:crypto-psbt/1-%d/" % seq_len).encode())
+        header.seek(0)
+        bytewords.stream_encode(header, n, frame)
+        return frame.getvalue()
+
+    def test_cap_constant(self):
+        from hosts.qr import MAX_BCUR2_SEQ_LEN
+        self.assertEqual(MAX_BCUR2_SEQ_LEN, 10000)
+
+    def test_oversized_seq_len_rejected_before_decoder(self):
+        from hosts.qr import MAX_BCUR2_SEQ_LEN
+        host = self.host
+        host.decoder = FileURDecoder(host.path)
+        # boundary: cap+1 must be rejected (10001 scans fast under the old
+        # code -- no hang needed to demonstrate the gap)
+        self.assertRaises(HostError, host.process_bcur2,
+                          BytesIO(self._forged_frame(MAX_BCUR2_SEQ_LEN + 1)))
+        self.assertFalse(host.scanning)
+        # the rejection must happen BEFORE read_part: decoder state pristine
+        self.assertIsNone(host.decoder.seq_len)
+
+    def test_within_cap_seq_len_accepted(self):
+        host = self.host
+        host.decoder = FileURDecoder(host.path)
+        # negative control: a within-cap seq_len passes the guard and the
+        # decoder latches it normally; the scan stays alive
+        frame = self._forged_frame(5000)
+        self.assertFalse(host.process_bcur2(BytesIO(frame)))
+        self.assertEqual(host.decoder.seq_len, 5000)
+        self.assertTrue(host.scanning)
+
+
+class TestNoDebugPrintInParsePrefix(TestCase):
+    """SOURCE 131634839 dropped the stray per-prefix debug print together
+    with the caps; the port missed it. Pin the absence (log noise per
+    parsed prefix on device)."""
+
+    def test_parse_prefix_has_no_print(self):
+        paths = []
+        try:
+            import hosts.qr as qrmod
+            if getattr(qrmod, "__file__", None):
+                paths.append(qrmod.__file__)
+        except Exception:
+            pass
+        paths.append("../src/hosts/qr.py")
+        src = None
+        for p in paths:
+            try:
+                with open(p, "rb") as f:
+                    src = f.read()
+                break
+            except OSError:
+                continue
+        self.assertTrue(src is not None)
+        # the unittest shim lacks assertNotIn; bytes `not in` is equivalent
+        self.assertTrue(b"print(prefix)" not in src)

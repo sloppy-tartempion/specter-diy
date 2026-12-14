@@ -39,6 +39,33 @@ MAX_PART_TOKEN_LEN = 1 + 2 * len(str(MAX_PARTS)) + 2
 # comes from the attacker's header — an untrusted claim must not drive
 # unbounded decoder allocation. Real PSBTs are well below 8 MB.
 MAX_BCUR2_PAYLOAD = 8 * 1024 * 1024
+# SOURCE caps the same forged-header family at the seq_len claim too
+# (131634839): the vendored f469-disco microur predates its decoder-side
+# URDecoder(max_seq_len=...) kwarg, so the cap is applied at this module's
+# boundary instead -- before read_part, whose internals scan range(seq_len).
+MAX_BCUR2_SEQ_LEN = 10000
+
+
+def bcur2_hrp_seq_len(head: bytes):
+    """Extract the seq_len claimed by a bcur2 frame's HRP ("ur:type/num-len/...").
+
+    Mirrors microur.util.ur.decode_hrp's 30-byte window and shape. Returns
+    None for single-part HRPs (no seq_len) and for unparseable/truncated
+    heads -- the decoder's own HRP-vs-header asserts remain the arbiter in
+    those cases. Used to apply MAX_BCUR2_SEQ_LEN before read_part, which
+    scans range(seq_len) internally (part_sets_is_complete / progress).
+    """
+    try:
+        h = head[:30].decode().lower()
+        if not h.startswith("ur:"):
+            return None
+        arr = h.split("/")
+        if len(arr) < 3 or arr[1].count("-") != 1:
+            return None
+        return int(arr[1].split("-")[1])
+    except Exception:
+        return None
+
 
 # Consts for identified model
 MODEL_UNKNOWN = 0
@@ -950,6 +977,18 @@ class QRHost(Host):
 
     def process_bcur2(self, f):
         gc.collect()
+        # The frame's claimed seq_len is duplicated in its HRP; the vendored
+        # decoder scans range(seq_len) inside read_part (part_sets_is_complete)
+        # and in its progress property -- a forged oversized claim would hang
+        # or OOM the scan before any post-hoc check could run. Apply SOURCE's
+        # cap up front (peek, then restore the stream position).
+        pos = f.tell()
+        head = f.read(30)
+        f.seek(pos)
+        seq_len = bcur2_hrp_seq_len(head)
+        if seq_len is not None and seq_len > MAX_BCUR2_SEQ_LEN:
+            self.stop_scanning()
+            raise HostError("QR seq_len too large")
         # payload_len is parsed from the (untrusted) part header on the first
         # frame; reject oversized claims before any parts are combined —
         # the decoder allocates bytearray(payload_len) when it combines.
@@ -965,6 +1004,12 @@ class QRHost(Host):
             # kill the scan screen
             self.stop_scanning()
             raise HostError("QR part data invalid")
+        # post-check parity with SOURCE's qr.py: the latched seq_len must
+        # respect the cap (the pre-check already guarantees it; this also
+        # covers any future entry point that fills decoder state)
+        if self.decoder.seq_len and self.decoder.seq_len > MAX_BCUR2_SEQ_LEN:
+            self.stop_scanning()
+            raise HostError("QR seq_len too large")
         if complete:
             self._stop_scanner()
             fname = self.path + "/data.txt"
@@ -1124,7 +1169,6 @@ class QRHost(Host):
             return False
 
     def parse_prefix(self, prefix: bytes):
-        print(prefix)
         if not prefix.startswith(b"p") or b"of" not in prefix:
             raise HostError("Invalid prefix, should be in pMofN format")
         m, n = prefix[1:].split(b"of")
